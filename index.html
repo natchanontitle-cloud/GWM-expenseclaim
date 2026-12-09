@@ -75,6 +75,9 @@ label.f .col{font-size:11px;color:var(--muted);opacity:.8;font-weight:400}
 .zone:focus,.zone.drag{border-color:var(--accent);background:var(--accent-soft)}
 .zone .hint{font-size:12.5px;color:var(--muted);align-self:center;padding:0 6px}
 .cam{display:none;align-self:center;gap:6px}
+.rstops{display:flex;flex-direction:column;gap:4px;margin-top:6px}.rstops select{font-size:14px;padding:4px 6px}
+.findrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px;margin-bottom:10px}@media (max-width:560px){.findrow{grid-template-columns:1fr}}
+.qbox{max-width:320px;margin-bottom:8px}
 .cam svg{width:16px;height:16px}
 @media (pointer:coarse){.cam{display:inline-flex}.zone{min-height:64px}.zone .hint .kb{display:none}}
 .th{position:relative;width:96px;display:flex;flex-direction:column;gap:3px;cursor:default}
@@ -121,6 +124,7 @@ table.list th{font-size:12px;color:var(--muted);font-weight:600}
 <div class="totalbar"><div class="in" id="totalbar"></div></div>
 <input type="file" id="picker" accept="image/*,.pdf" multiple hidden>
 <input type="file" id="camera" accept="image/*" capture="environment" hidden>
+<input type="file" id="album" accept="image/*" multiple hidden>
 
 <script>/*! ExcelJS 19-10-2023 */
 
@@ -638,13 +642,15 @@ function fromTo(S,d){const st=stopsOf(d);if(!st.length)return{from:'',to:''};
   let mids=st.slice(1);if(st.length>2&&st[st.length-1]===st[0])mids=st.slice(1,-1);
   return{from:labelOf(S,st[0]),to:mids.map(id=>labelOf(S,id)).join(' / ')};}
 const routeKey=st=>st.join('>');
-function findRoute(S,stops){const st=stops.filter(Boolean);if(st.length<2)return null;const k=routeKey(st),r=routeKey([...st].reverse());
-  return S.routes.find(x=>routeKey(x.stops)===k||routeKey(x.stops)===r)||null;}
-function routeOf(S,d){return d.drive?findRoute(S,stopsOf(d)):null;}
+function findRoute(S,stops){const st=(stops||[]);if(st.length<2||st.some(x=>!x))return null;const k=routeKey(st),r=routeKey([...st].reverse());
+  return S.routes.find(x=>(x.stops||[]).length>1&&x.stops.every(Boolean)&&(routeKey(x.stops)===k||routeKey(x.stops)===r))||null;}
+function routeOf(S,d){return d.drive?findRoute(S,d.stops||[]):null;}
 function kmOf(S,d){if(!blank(d.km))return num(d.km);const r=routeOf(S,d);return r?num(r.km):0;}
 function mapOf(S,d){if(d.mapImg)return d.mapImg;const r=routeOf(S,d);return r&&r.map||null;}
 function isOut(S,d){return stopsOf(d).some(id=>placeOf(S,id)&&!placeOf(S,id).metro);}
-function mealOf(S,d){return blank(d.meal)?(isOut(S,d)?num(S.settings.meal):0):num(d.meal);}
+function mealAuto(S,d){return isOut(S,d)?num(S.settings.meal):0;}
+function mealModeOf(d){return d.mealMode||(blank(d.meal)?'auto':(num(d.meal)===0?'none':'manual'));}
+function mealOf(S,d){const m=mealModeOf(d);return m==='none'?0:m==='manual'?num(d.meal):mealAuto(S,d);}
 function tollEntries(S,d){return(S.toll.entries||[]).filter(e=>e.date===d.date);}
 function tollAuto(S,d){return tollEntries(S,d).reduce((s,e)=>s+num(e.amt),0)+(d.slips||[]).reduce((s,x)=>s+num(x.amt),0);}
 function tollOf(S,d){return blank(d.tollOverride)?tollAuto(S,d):num(d.tollOverride);}
@@ -799,7 +805,7 @@ const DB={db:null,open(){return new Promise(r=>{try{const q=indexedDB.open('rsm-
  set(k,v,st='kv'){return new Promise(r=>{try{const t=this.db.transaction(st,'readwrite');t.objectStore(st).put(v,k);t.oncomplete=()=>r(true);t.onerror=()=>r(false);}catch(e){r(false)}})}};
 const CAT_FILE={map:'Map',flight:'Flight',hotel:'Hotel',rental:'CarRental',fuel:'Fuel',grab:'Grab',slips:'TollSlip'};
 function allImgs(st){const out=[],mo=d=>(d||'').slice(0,7)||'_nodate';
-  (st.routes||[]).forEach(r=>{if(r.map)out.push({im:r.map,path:['Maps'],name:r.stops.map(id=>labelOf(st,id)||id).join(' - ').replace(/[\\/:*?"<>|]/g,'')+'.jpg'});});
+  (st.routes||[]).forEach(r=>{if(r.map)out.push({im:r.map,path:['Maps'],name:(r.name||r.stops.map(id=>labelOf(st,id)||id).join(' - ')).replace(/[\\/:*?"<>|]/g,'')+'.jpg'});});
   const tm=mo((st.toll?.entries||[])[0]?.date||sortedDays(st)[0]?.date);(st.toll?.pages||[]).forEach((im,i)=>out.push({im,path:[tm,'EXAT'],name:`EXAT_p${i+1}.jpg`}));
   (st.days||[]).forEach(d=>{const p=[mo(d.date),d.date||'_nodate'];if(d.mapImg)out.push({im:d.mapImg,path:p,name:'Map.jpg'});
     Object.entries(d.atts||{}).forEach(([k,arr])=>arr.forEach((im,i)=>out.push({im,path:p,name:`${CAT_FILE[k]||k}_${i+1}.jpg`})));
@@ -861,7 +867,11 @@ let S=null,tab='days',openDay=null,lastZone=null,selMode=false;const sel=new Set
 const dayById=id=>S.days.find(d=>d.id===id);
 const midsOf=d=>{const st=d.stops||[];const ret=st.length>2&&st[st.length-1]===st[0];return{origin:st[0]||'',mids:ret?st.slice(1,-1):st.slice(1),ret};};
 function setStops(d,origin,mids,ret){d.stops=[origin,...mids,...(ret?[origin]:[])];if(!mids.length)d.stops=[origin,''];}
-function placeOptions(sel){const g=[['จุดเริ่ม / อื่นๆ',S.places.filter(p=>p.type!=='ps')],['PS กรุงเทพฯ/ปริมณฑล',S.places.filter(p=>p.type==='ps'&&p.metro)],['PS ต่างจังหวัด',S.places.filter(p=>p.type==='ps'&&!p.metro)]];
+const dayQ={};const lc=x=>String(x||'').toLowerCase();
+function routeLabel(r){return(r.name?r.name+' · ':'')+r.stops.map(id=>labelOf(S,id)||'?').join(' → ')+(blank(r.km)?'':` (${kmf(r.km)} กม.)`);}
+function routeOptions(q){const Q=lc(q),rs=S.routes.filter(r=>r.stops.every(Boolean)&&(!Q||lc(routeLabel(r)).includes(Q)));
+  return `<option value="">${rs.length?'— เลือกเส้นทางประจำ —':'ไม่พบเส้นทาง'}</option>`+rs.map(r=>`<option value="${r.id}">${esc(routeLabel(r))}</option>`).join('');}
+function placeOptions(sel,q){const Q=lc(q),ok=p=>!Q||p.id===sel||lc(p.label+' '+p.addr).includes(Q);const g=[['จุดเริ่ม / อื่นๆ',S.places.filter(p=>p.type!=='ps')],['PS กรุงเทพฯ/ปริมณฑล',S.places.filter(p=>p.type==='ps'&&p.metro)],['PS ต่างจังหวัด',S.places.filter(p=>p.type==='ps'&&!p.metro)]].map(([n,ps])=>[n,ps.filter(ok)]);
   return '<option value="">— เลือก —</option>'+g.filter(x=>x[1].length).map(([n,ps])=>`<optgroup label="${n}">${ps.map(p=>`<option value="${p.id}"${p.id===sel?' selected':''}>${esc(p.label)}</option>`).join('')}</optgroup>`).join('');}
 function gmapsUrl(d){const st=stopsOf(d).map(id=>encodeURIComponent(placeOf(S,id)?.addr||placeOf(S,id)?.label||''));if(st.length<2)return'';
   const w=st.slice(1,-1);return`https://www.google.com/maps/dir/?api=1&origin=${st[0]}&destination=${st[st.length-1]}${w.length?'&waypoints='+w.join('%7C'):''}&travelmode=driving`;}
@@ -890,24 +900,29 @@ function parseStatement(pages){const entries=[];
   return entries.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));}
 
 /* ================= render: days ================= */
+const CAM_SVG='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 5.5h2.5L6 3.5h4l1.5 2H14v7H2z"/><circle cx="8" cy="9" r="2.3"/></svg>';
+const ALB_SVG='<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2.5 11.5l3.5-3.5 3 3 2-2 2.5 2.5"/><circle cx="10.8" cy="6" r="1.1"/></svg>';
+const ALBUM_BTN=z=>`<button class="btn sm cam" data-act="album" data-zone="${z}">${ALB_SVG}เลือกจากอัลบั้ม</button>`;
+const CAM_BTN=z=>`<button class="btn sm primary cam" data-act="cam" data-zone="${z}">${CAM_SVG}ถ่ายรูป</button>`;
 function zoneHTML(dayId,cat,items,hint,withAmt){return`<div class="zone" tabindex="0" data-zone="${dayId}:${cat}" aria-label="${esc(hint)}">
   ${items.map((a,i)=>`<div class="th"><img src="${a.src||''}" alt=""><button data-act="del-img" data-zone="${dayId}:${cat}" data-i="${i}" aria-label="ลบรูป">×</button>${withAmt?`<input type="number" inputmode="decimal" placeholder="บาท" value="${esc(a.amt)}" data-bind="slip:${dayId}:${i}" aria-label="ยอดสลิป">`:''}</div>`).join('')}
-  <button class="btn sm primary cam" data-act="cam" data-zone="${dayId}:${cat}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 5.5h2.5L6 3.5h4l1.5 2H14v7H2z"/><circle cx="8" cy="9" r="2.3"/></svg>ถ่ายรูป</button>
+  <button class="btn sm primary cam" data-act="cam" data-zone="${dayId}:${cat}"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2 5.5h2.5L6 3.5h4l1.5 2H14v7H2z"/><circle cx="8" cy="9" r="2.3"/></svg>ถ่ายรูป</button>${ALBUM_BTN(dayId+':'+cat)}
   <span class="hint">${items.length?'+ เพิ่ม':esc(hint)} · แตะเพื่อเลือกรูป/ไฟล์<span class="kb"> · ลากมาวาง / Ctrl+V</span></span></div>`;}
 function num_(id,path,val,ph,label,col,extra=''){return`<label class="f"><span>${label}${col?` <span class="col">${col}</span>`:''}</span><input type="number" inputmode="decimal" value="${esc(val)}" placeholder="${esc(ph??'')}" data-bind="day:${id}:${path}" ${extra}></label>`;}
 function dayHTML(d,idx){
   const c=calc(S,d),ft=fromTo(S,d),open=openDay===d.id,r=routeOf(S,d),ev=evidenceCount(S,d);
-  const pills=[d.drive?(r?(r.map?'<span class="pill ok">แผนที่ ✓</span>':'<span class="pill warn">ยังไม่มีรูปแผนที่</span>'):(stopsComplete(d)?'<span class="pill warn">เส้นทางใหม่</span>':'')):'<span class="pill">ไม่ได้ขับ</span>',ev?`<span class="pill">แนบ ${ev}</span>`:''].join('');
+  const ovr=r&&(!blank(d.km)||!!d.mapImg);
+  const pills=[d.drive?(r?(mapOf(S,d)?'<span class="pill ok">แผนที่ ✓</span>':'<span class="pill warn">ยังไม่มีรูปแผนที่</span>')+(ovr?'<span class="pill warn">แก้เฉพาะวันนี้</span>':''):(stopsComplete(d)?'<span class="pill warn">เส้นทางใหม่</span>':'')):'<span class="pill">ไม่ได้ขับ</span>',ev?`<span class="pill">แนบ ${ev}</span>`:''].join('');
   let body='';
   if(open){const{origin,mids,ret}=midsOf(d),mid=mids.length?mids:[''];
     const ents=tollEntries(S,d),pagesSel=tollPagesOf(S,d),auto=tollAuto(S,d);
-    const routeBox=d.drive?(()=>{const m=r&&r.map,url=gmapsUrl(d);
-      return`<div class="routebox"><div>${m?`<img src="${m.src||''}" alt="แผนที่เส้นทาง">`:`<div class="ph" data-act="pick" data-zone="${d.id}:routemap">${stopsComplete(d)?'วางรูปแผนที่ (Ctrl+V) หรือคลิกเลือกไฟล์':'เลือกต้นทาง/ปลายทางก่อน'}</div>`}</div>
+    const routeBox=d.drive?(()=>{const m=mapOf(S,d),url=gmapsUrl(d),z=`${d.id}:routemap`;
+      return`<div class="routebox"><div>${m?`<img src="${m.src||''}" alt="แผนที่เส้นทาง">`:`<div class="ph" data-act="pick" data-zone="${z}">${stopsComplete(d)?'วางรูปแผนที่ (Ctrl+V) หรือแตะเพื่อเลือกรูป':'เลือกต้นทาง/ปลายทางก่อน'}</div>`}</div>
         <div style="display:flex;flex-direction:column;gap:8px;min-width:0">
-          <div class="note">${r?(m?'เส้นทางประจำ — แผนที่และระยะทางมาเอง':'เส้นทางประจำ แต่ยังไม่มีรูปแผนที่'):(stopsComplete(d)?'เส้นทางใหม่ — เปิด Google Maps แคปหน้าจอ แล้ว Ctrl+V ที่ช่องรูป ใส่ กม. ระบบจะจำไว้ใช้ครั้งหน้า':'')}</div>
-          <label class="f" style="max-width:200px"><span>ระยะทาง (กม.) <span class="col">X · ช่อง L7 ชีตรายวัน</span></span><input type="number" inputmode="decimal" step="0.1" value="${esc(r?r.km:d.km)}" data-bind="routekm:${d.id}"></label>
-          <div class="row">${url?`<a class="btn sm" href="${url}" target="_blank" rel="noopener">เปิด Google Maps ↗</a>`:''}${stopsComplete(d)?`<button class="btn sm" data-act="pick" data-zone="${d.id}:routemap">${m?'เปลี่ยนรูปแผนที่':'เลือกรูปแผนที่'}</button>`:''}</div>
-          ${r&&S.days.filter(x=>routeOf(S,x)===r).length>1?`<div class="note">ใช้ร่วมกับ ${S.days.filter(x=>routeOf(S,x)===r).length} วัน — แก้ กม./รูป จะเปลี่ยนทุกวันที่ใช้เส้นนี้</div>`:''}
+          <div class="note">${r?`เส้นทางประจำ${r.name?` <b>${esc(r.name)}</b>`:''} — ${ovr?'<b>แก้เฉพาะวันนี้</b> (วันอื่นและเส้นทางประจำไม่เปลี่ยน)':'กม. และแผนที่มาจากเส้นทางประจำ แก้ที่นี่จะมีผลแค่วันนี้'}`:(stopsComplete(d)?'เส้นทางใหม่ — เปิด Google Maps แคปหน้าจอ แนบรูป ใส่ กม. แล้วกด “บันทึกเป็นเส้นทางประจำ” ถ้าจะใช้ซ้ำ':'')}</div>
+          <label class="f" style="max-width:220px"><span>ระยะทางวันนี้ (กม.) <span class="col">X · L7</span></span><input type="number" inputmode="decimal" step="0.1" value="${esc(!blank(d.km)?d.km:(r?r.km:''))}" data-bind="daykm:${d.id}"></label>
+          <div class="row">${url?`<a class="btn sm" href="${url}" target="_blank" rel="noopener">เปิด Google Maps ↗</a>`:''}${stopsComplete(d)?`<button class="btn sm" data-act="pick" data-zone="${z}">${m?'เปลี่ยนรูปแผนที่ (วันนี้)':'เลือกรูปแผนที่'}</button>${ALBUM_BTN(z)}`:''}</div>
+          <div class="row">${ovr?`<button class="btn sm" data-act="route-reset" data-day="${d.id}">ใช้ค่าจากเส้นทางประจำ</button>`:''}${!r&&stopsComplete(d)?`<button class="btn sm primary" data-act="save-route" data-day="${d.id}">บันทึกเป็นเส้นทางประจำ</button>`:''}</div>
         </div></div>
         <div class="calcline">${kmf(c.km)} กม. × 6 = ${money(c.mileage)} บาท</div>`;})():
       `<div class="grid g3">${num_(d.id,'km',d.km,'0','ระยะทางที่เบิก (กม.)','X')}</div>
@@ -920,16 +935,19 @@ function dayHTML(d,idx){
       </div>
       <div class="sec"><h3>การเดินทาง <span class="o">${esc(ft.from)} → ${esc(ft.to||'—')}</span></h3>
         <div class="seg" role="group"><button aria-pressed="${d.drive}" data-act="mode" data-day="${d.id}" data-v="1">ขับรถส่วนตัว (6 บาท/กม.)</button><button aria-pressed="${!d.drive}" data-act="mode" data-day="${d.id}" data-v="0">บิน / รถเช่า / ไม่ได้ขับ</button></div>
+        <div class="findrow"><label class="f"><span>ค้นหา PS / เส้นทาง</span><input type="search" value="${esc(dayQ[d.id]||'')}" placeholder="พิมพ์ชื่อ เช่น hat, Phuket" data-dayq="${d.id}"></label>
+          <label class="f"><span>เลือกจากเส้นทางประจำ</span><select data-bind="pickroute:${d.id}" data-opt="route">${routeOptions(dayQ[d.id])}</select></label></div>
         <div class="stops">
-          <div class="stop"><span class="lab">ต้นทาง <span class="col">E</span></span><select data-bind="origin:${d.id}">${placeOptions(origin)}</select><span></span></div>
-          ${mid.map((m,i)=>`<div class="stop"><span class="lab">${mid.length>1?`จุดที่ ${i+1}`:'ปลายทาง'} <span class="col">F</span></span><select data-bind="mid:${d.id}:${i}">${placeOptions(m)}</select>${mid.length>1?`<button class="btn sm ghost danger" data-act="del-mid" data-day="${d.id}" data-i="${i}" aria-label="ลบจุด">ลบ</button>`:'<span></span>'}</div>`).join('')}
+          <div class="stop"><span class="lab">ต้นทาง <span class="col">E</span></span><select data-bind="origin:${d.id}" data-opt="place">${placeOptions(origin,dayQ[d.id])}</select><span></span></div>
+          ${mid.map((m,i)=>`<div class="stop"><span class="lab">${mid.length>1?`จุดที่ ${i+1}`:'ปลายทาง'} <span class="col">F</span></span><select data-bind="mid:${d.id}:${i}" data-opt="place">${placeOptions(m,dayQ[d.id])}</select>${mid.length>1?`<button class="btn sm ghost danger" data-act="del-mid" data-day="${d.id}" data-i="${i}" aria-label="ลบจุด">ลบ</button>`:'<span></span>'}</div>`).join('')}
         </div>
         <div class="row" style="margin-top:8px"><button class="btn sm" data-act="add-mid" data-day="${d.id}">+ แวะอีกที่</button>
           <label class="chk"><input type="checkbox" ${ret?'checked':''} data-bind="ret:${d.id}"> กลับต้นทาง (ไป-กลับ)</label></div>
         ${routeBox}</div>
       <div class="sec"><h3>เบี้ยเลี้ยง <span class="o">${money(c.meal)}</span></h3>
-        <div class="grid g4">${num_(d.id,'meal',d.meal,`${mealOf(S,{...d,meal:''})} อัตโนมัติ`,'Meal allowance','N','class="auto"')}
-          <div class="f" style="grid-column:span 3;justify-content:flex-end"><span class="note">อัตโนมัติ: ไปต่างจังหวัด = ${money(S.settings.meal)} · กทม./ปริมณฑล = 0 — พิมพ์ทับได้ ลบตัวเลขเพื่อกลับเป็นอัตโนมัติ</span>
+        ${(()=>{const mm=mealModeOf(d);return`<div class="seg" role="group" aria-label="เบี้ยเลี้ยง"><button aria-pressed="${mm==='auto'}" data-act="meal-mode" data-day="${d.id}" data-v="auto">อัตโนมัติ (${money(mealAuto(S,d))})</button><button aria-pressed="${mm==='none'}" data-act="meal-mode" data-day="${d.id}" data-v="none">ไม่เบิก</button><button aria-pressed="${mm==='manual'}" data-act="meal-mode" data-day="${d.id}" data-v="manual">กรอกเอง</button></div>
+        <div class="grid g4">${mm==='manual'?num_(d.id,'meal',d.meal,'','ยอดเบี้ยเลี้ยง','N'):''}`;})()}
+          <div class="f" style="grid-column:span 3;justify-content:flex-end"><span class="note">อัตโนมัติ: ต่างจังหวัด = ${money(S.settings.meal)} · กทม./ปริมณฑล = 0 — แต่ละวันเลือกแยกกัน</span>
           <div class="row"><span class="note">มีเลี้ยงอาหาร (K/L/M):</span><label class="chk"><input type="checkbox" ${d.bk?'checked':''} data-bind="day:${d.id}:bk">เช้า</label><label class="chk"><input type="checkbox" ${d.lu?'checked':''} data-bind="day:${d.id}:lu">กลางวัน</label><label class="chk"><input type="checkbox" ${d.su?'checked':''} data-bind="day:${d.id}:su">เย็น</label></div></div></div></div>
       <div class="sec"><h3>ทางด่วน <span class="o">${money(c.toll)}</span></h3>
         <div class="entries">${S.toll.pages.length?(ents.length?`ใบแจ้งยอด: ${ents.length} รายการ = ${money(ents.reduce((s,e)=>s+e.amt,0))}`:'ใบแจ้งยอด: ไม่พบรายการของวันนี้'):'ยังไม่ได้อัปโหลดใบแจ้งยอดรายเดือน (แท็บ “ทางด่วนรายเดือน”)'}</div>
@@ -991,14 +1009,23 @@ function renderSetup(){const p=S.profile,st=S.settings;
     <label class="f"><span>เพดานโรงแรม/คืน</span><input type="number" value="${esc(st.hotelStd)}" data-bind="settings:hotelStd"></label>
     <label class="f"><span>เวลาเริ่ม</span><input type="text" value="${esc(st.start)}" data-bind="settings:start"></label>
     <label class="f"><span>เวลาสิ้นสุด</span><input type="text" value="${esc(st.end)}" data-bind="settings:end"></label></div></div>
-  <div class="card"><h2>เส้นทางประจำ (${S.routes.length})</h2><p class="note">เลือกจุดเดิมครบชุด ระยะทางกับแผนที่จะขึ้นเอง — ไป-กลับ กับย้อนลำดับถือเป็นเส้นเดียวกัน</p>
-    <div class="tw"><table class="list"><thead><tr><th>เส้นทาง</th><th style="width:96px">กม.</th><th style="width:190px">แผนที่</th><th style="width:50px"></th></tr></thead><tbody>
-    ${S.routes.map(r=>`<tr><td>${r.stops.map(id=>esc(labelOf(S,id)||'?')).join(' → ')}</td><td><input type="number" step="0.1" value="${esc(r.km)}" data-bind="route:${r.id}:km"></td>
-      <td><div class="row">${r.map?`<img class="thumb" src="${r.map.src||''}" alt="">`:'<span class="pill warn">ไม่มีรูป</span>'}<button class="btn sm" data-act="pick" data-zone="route:${r.id}">${r.map?'เปลี่ยน':'แนบ'}</button></div></td>
-      <td><button class="btn sm ghost danger" data-act="del-route" data-id="${r.id}">ลบ</button></td></tr>`).join('')||'<tr><td colspan="4" class="note">ยังไม่มี</td></tr>'}</tbody></table></div></div>
+  <div class="card"><h2>เส้นทางประจำ (${S.routes.length})</h2><p class="note">คลังเส้นทาง — แก้ กม./แผนที่ที่นี่จะเป็นค่าเริ่มต้นของทุกวันที่ใช้เส้นทางนี้ · ไป-กลับกับย้อนลำดับถือเป็นเส้นเดียวกัน</p>
+    <div class="row" style="margin-bottom:8px"><button class="btn sm primary" data-act="add-route">+ เพิ่มเส้นทาง</button><input class="qbox" type="search" placeholder="ค้นหาเส้นทาง / PS" data-filter="routes" aria-label="ค้นหาเส้นทาง" style="margin:0"></div>
+    <div class="tw"><table class="list" data-list="routes"><thead><tr><th>ชื่อ / เส้นทาง</th><th style="width:90px">กม.</th><th style="width:200px">แผนที่</th><th style="width:50px"></th></tr></thead><tbody>
+    ${S.routes.map(r=>{const used=S.days.filter(x=>routeOf(S,x)===r).length,dup=r.stops.every(Boolean)&&S.routes.some(x=>x!==r&&findRoute({routes:[x]},r.stops));const{origin,mids,ret}=midsOf(r),mid=mids.length?mids:[''];
+      return`<tr data-q="${esc(routeLabel(r))}"><td><input type="text" placeholder="ชื่อเส้นทาง (ไม่บังคับ)" value="${esc(r.name||'')}" data-bind="rname:${r.id}">
+        ${used?`<div class="note">${esc(r.stops.map(id=>labelOf(S,id)||'?').join(' → '))} · ใช้อยู่ ${used} วัน</div>`:`<div class="rstops">
+          <select data-bind="rorigin:${r.id}" aria-label="ต้นทาง">${placeOptions(origin)}</select>
+          ${mid.map((m,i)=>`<div class="row" style="gap:4px;flex-wrap:nowrap"><select data-bind="rmid:${r.id}:${i}" aria-label="ปลายทาง">${placeOptions(m)}</select>${mid.length>1?`<button class="btn sm ghost danger" data-act="r-del-mid" data-id="${r.id}" data-i="${i}">ลบ</button>`:''}</div>`).join('')}
+          <div class="row"><button class="btn sm ghost" data-act="r-add-mid" data-id="${r.id}">+ แวะ</button><label class="chk"><input type="checkbox" ${ret?'checked':''} data-bind="rret:${r.id}"> ไป-กลับ</label></div></div>`}
+        ${dup?'<span class="pill warn">ซ้ำกับเส้นทางอื่น</span>':''}</td>
+      <td><input type="number" step="0.1" value="${esc(r.km)}" data-bind="route:${r.id}:km" aria-label="กม."></td>
+      <td><div class="row">${r.map?`<img class="thumb" src="${r.map.src||''}" alt="">`:'<span class="pill warn">ไม่มีรูป</span>'}<button class="btn sm" data-act="pick" data-zone="route:${r.id}">${r.map?'เปลี่ยน':'แนบ'}</button>${ALBUM_BTN('route:'+r.id)}</div></td>
+      <td><button class="btn sm ghost danger" data-act="del-route" data-id="${r.id}">ลบ</button></td></tr>`;}).join('')||'<tr><td colspan="4" class="note">ยังไม่มี — กด “+ เพิ่มเส้นทาง”</td></tr>'}</tbody></table></div></div>
   <div class="card"><h2>สถานที่</h2><p class="note">“ชื่อในฟอร์ม” คือข้อความที่ลงช่อง From/To · ติ๊ก กทม./ปริมณฑล = ไม่ได้เบี้ยเลี้ยงอัตโนมัติ</p>
-    <div class="tw"><table class="list"><thead><tr><th>ชื่อในฟอร์ม</th><th style="width:110px">กทม./ปริมณฑล</th><th>ชื่อค้นใน Google Maps</th><th style="width:50px"></th></tr></thead><tbody>
-    ${S.places.map(p=>`<tr><td><input type="text" value="${esc(p.label)}" data-bind="place:${p.id}:label"></td><td style="text-align:center"><input type="checkbox" ${p.metro?'checked':''} data-bind="place:${p.id}:metro" aria-label="กทม./ปริมณฑล"></td>
+    <input class="qbox" type="search" placeholder="ค้นหาสถานที่" data-filter="places" aria-label="ค้นหาสถานที่">
+    <div class="tw"><table class="list" data-list="places"><thead><tr><th>ชื่อในฟอร์ม</th><th style="width:110px">กทม./ปริมณฑล</th><th>ชื่อค้นใน Google Maps</th><th style="width:50px"></th></tr></thead><tbody>
+    ${S.places.map(p=>`<tr data-q="${esc(p.label+' '+p.addr)}"><td><input type="text" value="${esc(p.label)}" data-bind="place:${p.id}:label"></td><td style="text-align:center"><input type="checkbox" ${p.metro?'checked':''} data-bind="place:${p.id}:metro" aria-label="กทม./ปริมณฑล"></td>
       <td><input type="text" value="${esc(p.addr)}" data-bind="place:${p.id}:addr"></td><td>${p.id==='home'?'':`<button class="btn sm ghost danger" data-act="del-place" data-id="${p.id}">ลบ</button>`}</td></tr>`).join('')}</tbody></table></div>
     <div class="row" style="margin-top:8px"><button class="btn sm" data-act="add-place" data-type="ps">+ เพิ่ม PS</button><button class="btn sm" data-act="add-place" data-type="base">+ เพิ่มจุดอื่น</button></div></div>`;}
 
@@ -1041,7 +1068,7 @@ async function addToZone(zone,files){
     const imgs=await filesToImgs(files);if(!imgs.length){flash('ไม่พบรูปหรือ PDF');return;}
     if(a==='route'){const r=S.routes.find(x=>x.id===b);r.map=imgs[0];}
     else{const d=dayById(a);if(!d)return;
-      if(b==='routemap'){if(!stopsComplete(d)){flash('เลือกต้นทาง/ปลายทางให้ครบก่อน');return;}let r=findRoute(S,d.stops);if(!r){r={id:uid(),stops:[...d.stops],km:d.km,map:null};S.routes.push(r);d.km='';}r.map=imgs[0];}
+      if(b==='routemap'){if(!stopsComplete(d)){flash('เลือกต้นทาง/ปลายทางให้ครบก่อน');return;}if(d.mapImg?.id)trashIds([d.mapImg.id]);d.mapImg=imgs[0];}
       else if(b==='slips')imgs.forEach(im=>d.slips.push({...im,amt:''}));
       else d.atts[b].push(...imgs);}
     rerender();save();flash(`แนบ ${imgs.length} รูปแล้ว`);
@@ -1051,6 +1078,8 @@ picker.addEventListener('change',()=>{const f=[...picker.files];picker.value='';
 const camera=$('#camera');
 camera.addEventListener('change',()=>{const f=[...camera.files];camera.value='';if(f.length&&pickZone)addToZone(pickZone,f);});
 function cam(zone){pickZone=zone;camera.click();}
+const album=$('#album');album.addEventListener('change',()=>{const f=[...album.files];album.value='';if(f.length&&pickZone)addToZone(pickZone,f);});
+function alb(zone){pickZone=zone;album.multiple=!/routemap$|^route:/.test(zone);album.click();}
 function pick(zone){pickZone=zone;picker.accept=/^(import|merge):json$/.test(zone)?'.json,application/json':zone==='toll:statement'?'.pdf,image/*':'image/*,.pdf';picker.multiple=!/^(import|merge):json$/.test(zone);picker.click();}
 document.addEventListener('focusin',e=>{const z=e.target.closest?.('[data-zone]');if(z&&z.classList.contains('zone'))lastZone=z.dataset.zone;});
 document.addEventListener('paste',e=>{const files=[...(e.clipboardData?.files||[])].filter(f=>/^image\//.test(f.type));if(!files.length)return;
@@ -1065,10 +1094,12 @@ function onBind(el,final){const parts=el.dataset.bind.split(':'),k=parts[0];
   let v=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?'':+el.value):el.value;
   if(k==='day'){const d=dayById(parts[1]);d[parts[2]]=v;if(final||el.type==='checkbox')rerender();else refreshHead(d);}
   else if(k==='origin'||k==='mid'||k==='ret'){const d=dayById(parts[1]);let{origin,mids,ret}=midsOf(d);if(!mids.length)mids=[''];
-    if(k==='origin')origin=v;else if(k==='mid')mids[+parts[2]]=v;else ret=v;setStops(d,origin,mids,ret);const r=routeOf(S,d);if(r)d.km='';rerender();}
-  else if(k==='routekm'){const d=dayById(parts[1]),r=routeOf(S,d);
-    if(r){r.km=v;}else if(d.drive&&stopsComplete(d)&&v!==''&&final){S.routes.push({id:uid(),stops:[...d.stops],km:v,map:null});d.km='';}else d.km=v;
-    if(final)rerender();else refreshHead(d);}
+    if(k==='origin')origin=v;else if(k==='mid')mids[+parts[2]]=v;else ret=v;setStops(d,origin,mids,ret);clearDayRoute(d);rerender();}
+  else if(k==='daykm'){const d=dayById(parts[1]),r=routeOf(S,d);d.km=(r&&v!==''&&num(v)===num(r.km))?'':v;if(final)rerender();else refreshHead(d);}
+  else if(k==='pickroute'){const d=dayById(parts[1]),r=S.routes.find(x=>x.id===v);if(!r)return;d.drive=true;d.stops=[...r.stops];clearDayRoute(d);rerender();}
+  else if(k==='rname'){const r=S.routes.find(x=>x.id===parts[1]);r.name=v;}
+  else if(k==='rorigin'||k==='rmid'||k==='rret'){const r=S.routes.find(x=>x.id===parts[1]);let{origin,mids,ret}=midsOf(r);if(!mids.length)mids=[''];
+    if(k==='rorigin')origin=v;else if(k==='rmid')mids[+parts[2]]=v;else ret=v;setStops(r,origin,mids,ret);rerender();}
   else if(k==='slip'){const d=dayById(parts[1]);d.slips[+parts[2]].amt=v;if(final)rerender();else refreshHead(d);}
   else if(k==='profile'){S.profile[parts[1]]=v;}
   else if(k==='settings'){S.settings[parts[1]]=v;}
@@ -1076,7 +1107,11 @@ function onBind(el,final){const parts=el.dataset.bind.split(':'),k=parts[0];
   else if(k==='route'){const r=S.routes.find(x=>x.id===parts[1]);r.km=v;}
   else if(k==='ent'){const e=S.toll.entries.find(x=>x.id===parts[1]);e[parts[2]]=parts[2]==='page'?Math.max(0,(+v||1)-1):v;}
   updateTotals();save();}
+function clearDayRoute(d){if(d.mapImg?.id)trashIds([d.mapImg.id]);d.mapImg=null;d.km='';}
 function refreshHead(d){const card=document.querySelector(`.day[data-day="${d.id}"] .amt`);if(card)card.textContent=money(calc(S,d).total);}
+document.addEventListener('input',e=>{const el=e.target;
+  if(el.dataset.dayq){const id=el.dataset.dayq;dayQ[id]=el.value;const card=el.closest('.day');card.querySelectorAll('select[data-opt]').forEach(sl=>{if(sl.dataset.opt==='route')sl.innerHTML=routeOptions(el.value);else{const cur=sl.value;sl.innerHTML=placeOptions(cur,el.value);}});return;}
+  if(el.dataset.filter){const Q=lc(el.value);document.querySelectorAll(`[data-list="${el.dataset.filter}"] tr[data-q]`).forEach(tr=>tr.hidden=!!Q&&!lc(tr.dataset.q).includes(Q));return;}});
 document.addEventListener('input',e=>{const el=e.target;if(el.dataset.bind&&el.tagName==='INPUT'&&!['checkbox','date'].includes(el.type))onBind(el,false);});
 document.addEventListener('change',e=>{const el=e.target;if(el.dataset.sel){el.checked?sel.add(el.dataset.sel):sel.delete(el.dataset.sel);rerender();return;}if(el.dataset.bind)onBind(el,true);});
 function arm(btn,fn){if(btn.dataset.armed){fn();return;}btn.dataset.armed='1';const t=btn.textContent;btn.classList.add('armed');btn.textContent='กดอีกครั้งเพื่อยืนยัน';setTimeout(()=>{if(btn.isConnected){delete btn.dataset.armed;btn.classList.remove('armed');btn.textContent=t;}},3000);}
@@ -1087,7 +1122,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
     case'toggle-day':if(selMode){sel.has(d.id)?sel.delete(d.id):sel.add(d.id);rerender();break;}{const closing=openDay===d.id;openDay=closing?null:d.id;rerender();const el=document.querySelector(`.day[data-day="${d.id}"]`);if(el){const t=el.getBoundingClientRect().top;if(t<0||t>innerHeight-160)el.scrollIntoView({block:'start',behavior:'smooth'});}}break;
     case'add-day':{const last=sortedDays(S).slice(-1)[0];let dt=last?new Date(pIso(last.date).y,pIso(last.date).m-1,pIso(last.date).d+1):new Date();const n=newDay(S,iso(dt));S.days.push(n);openDay=n.id;S.sample=false;renderBanners();rerender();save();
       setTimeout(()=>document.querySelector(`.day[data-day="${n.id}"]`)?.scrollIntoView({behavior:'smooth',block:'start'}),40);break;}
-    case'dup-day':{const n=structuredClone(d);n.id=uid();n.slips=[];n.atts={map:[],flight:[],hotel:[],rental:[],fuel:[],grab:[]};n.tollOverride='';n.tollPages=null;const{y,m,d:dd}=pIso(d.date);n.date=iso(new Date(y,m-1,dd+1));S.days.push(n);openDay=n.id;rerender();save();break;}
+    case'dup-day':{const n=structuredClone(d);n.id=uid();n.mapImg=null;n.slips=[];n.atts={map:[],flight:[],hotel:[],rental:[],fuel:[],grab:[]};n.tollOverride='';n.tollPages=null;const{y,m,d:dd}=pIso(d.date);n.date=iso(new Date(y,m-1,dd+1));S.days.push(n);openDay=n.id;rerender();save();break;}
     case'sel-mode':selMode=!selMode;sel.clear();openDay=null;rerender();break;
     case'sel-all':{const all=S.days.map(x=>x.id);if(sel.size===all.length)sel.clear();else all.forEach(i=>sel.add(i));rerender();break;}
     case'del-sel':if(!sel.size)break;arm(b,()=>{const n=sel.size;S.days.filter(x=>sel.has(x.id)).forEach(x=>trashIds(dayImgIds(x)));S.days=S.days.filter(x=>!sel.has(x.id));sel.clear();selMode=false;openDay=null;rerender();save();flash(`ลบ ${n} วันแล้ว`);});break;
@@ -1098,14 +1133,21 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-act]');if(
     case'del-mid':{const{origin,mids,ret}=midsOf(d);mids.splice(+b.dataset.i,1);setStops(d,origin,mids.length?mids:[''],ret);rerender();save();break;}
     case'pick':pick(b.dataset.zone);break;
     case'cam':cam(b.dataset.zone);break;
+    case'album':alb(b.dataset.zone);break;
+    case'meal-mode':{const v=b.dataset.v;if(v==='manual'&&(blank(d.meal)||mealModeOf(d)!=='manual'))d.meal=mealOf(S,d)||num(S.settings.meal);d.mealMode=v;rerender();save();break;}
+    case'route-reset':clearDayRoute(d);rerender();save();flash('ใช้ค่าจากเส้นทางประจำแล้ว');break;
+    case'save-route':{if(findRoute(S,d.stops)){flash('มีเส้นทางนี้แล้ว');break;}S.routes.push({id:uid(),name:'',stops:[...d.stops],km:d.km,map:d.mapImg||null});d.km='';d.mapImg=null;rerender();save();flash('บันทึกเป็นเส้นทางประจำแล้ว — ตั้งชื่อได้ที่แท็บ ตั้งค่า & เส้นทาง');break;}
+    case'add-route':S.routes.unshift({id:uid(),name:'',stops:['home','','home'],km:'',map:null});rerender();save();setTimeout(()=>document.querySelector('[data-list="routes"] tr[data-q] input')?.focus(),30);break;
+    case'r-add-mid':{const r=S.routes.find(x=>x.id===b.dataset.id);const{origin,mids,ret}=midsOf(r);setStops(r,origin,[...(mids.length?mids:['']),''],ret);rerender();save();break;}
+    case'r-del-mid':{const r=S.routes.find(x=>x.id===b.dataset.id);const{origin,mids,ret}=midsOf(r);mids.splice(+b.dataset.i,1);setStops(r,origin,mids.length?mids:[''],ret);rerender();save();break;}
     case'del-img':{const[id,cat]=b.dataset.zone.split(':'),x=dayById(id),arr=(cat==='slips'?x.slips:x.atts[cat]);if(arr[+b.dataset.i]?.id)trashIds([arr[+b.dataset.i].id]);arr.splice(+b.dataset.i,1);rerender();save();break;}
     case'toll-page':{const i=+b.dataset.i,cur=tollPagesOf(S,d);d.tollPages=cur.includes(i)?cur.filter(x=>x!==i):[...cur,i];rerender();save();break;}
     case'toll-page-auto':d.tollPages=null;rerender();save();break;
     case'clear-toll':arm(b,()=>{S.toll={name:'',pages:[],entries:[]};rerender();save();});break;
     case'add-ent':S.toll.entries.push({id:uid(),date:sortedDays(S)[0]?.date||iso(new Date()),time:'',plaza:'',amt:0,page:0});rerender();save();break;
     case'del-ent':S.toll.entries=S.toll.entries.filter(x=>x.id!==b.dataset.id);rerender();save();break;
-    case'del-route':arm(b,()=>{S.routes=S.routes.filter(r=>r.id!==b.dataset.id);rerender();save();});break;
-    case'add-place':S.places.push({id:'x'+uid(),label:b.dataset.type==='ps'?'GWM ':'',metro:true,addr:'',type:b.dataset.type});rerender();save();break;
+    case'del-route':arm(b,()=>{const rr=S.routes.find(r=>r.id===b.dataset.id);if(rr?.map?.id&&!S.routes.some(x=>x!==rr&&x.map?.id===rr.map.id))trashIds([rr.map.id]);S.routes=S.routes.filter(r=>r.id!==b.dataset.id);rerender();save();});break;
+    case'add-place':S.places.unshift({id:'x'+uid(),label:b.dataset.type==='ps'?'GWM ':'',metro:true,addr:'',type:b.dataset.type});rerender();save();break;
     case'del-place':arm(b,()=>{S.places=S.places.filter(p=>p.id!==b.dataset.id);rerender();save();});break;
     case'new-month':arm(b,()=>{S.days=[];S.toll={name:'',pages:[],entries:[]};S.sample=false;S.profile.appDate='';openDay=null;renderAll();save();flash('เริ่มเดือนใหม่แล้ว');});break;
     case'backup':ensureImgs().then(()=>dl(new Blob([JSON.stringify(S)],{type:'application/json'}),`expense-claim-backup-${monthLabel().replace(' ','')}.json`)).catch(e=>flash(e.message,true));break;
